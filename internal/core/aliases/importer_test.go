@@ -198,6 +198,41 @@ func TestImportIfChanged_ChangedFileReimports(t *testing.T) {
 	require.Equal(t, 2, report.Imported, "both aliases imported")
 }
 
+type storeWithStateReadHook struct {
+	devicemeta.Store
+	beforeRead func()
+}
+
+func (s storeWithStateReadHook) GetState(key string) (string, bool, error) {
+	s.beforeRead()
+	return s.Store.GetState(key)
+}
+
+func TestImportIfChanged_RecordsHashOfImportedContents(t *testing.T) {
+	t.Parallel()
+
+	store := newTestStore(t)
+	path := writeAliasesFile(t, "aliases:\n  aa:bb:cc:dd:ee:ff: TV\n")
+	importer := NewImporter(storeWithStateReadHook{
+		Store: store,
+		beforeRead: func() {
+			updated := []byte("aliases:\n  aa:bb:cc:dd:ee:ff: Printer\n")
+			require.NoError(t, os.WriteFile(path, updated, 0o644), "rewrite aliases file during import")
+		},
+	})
+
+	report, imported, err := importer.ImportIfChanged(path)
+	require.NoError(t, err, "ImportIfChanged()")
+	require.True(t, imported)
+
+	recordedHash, found, err := store.GetState(stateKey(path))
+	require.NoError(t, err, "GetState()")
+	require.True(t, found, "import must record a hash")
+	if recordedHash != report.Hash {
+		t.Fatalf("recorded hash %s does not match imported hash %s", recordedHash, report.Hash)
+	}
+}
+
 func TestImportIfChanged_MissingFileIsNoOp(t *testing.T) {
 	t.Parallel()
 
